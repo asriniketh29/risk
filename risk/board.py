@@ -8,6 +8,9 @@ from matplotlib.path import Path
 
 import risk.definitions
 
+import heapq
+from collections import deque
+
 Territory = namedtuple('Territory', ['territory_id', 'player_id', 'armies'])
 Move = namedtuple('Attack', ['from_territory_id', 'from_armies', 'to_territory_id', 'to_player_id', 'to_armies'])
 
@@ -111,6 +114,19 @@ class Board(object):
         Returns:
             bool: True if the input path is valid
         '''
+        if not len(set(path)) == len(path):
+            return False
+
+        def go(xs):
+            if len(xs) <= 1:
+                return True
+            neighbors = list(self.neighbors(xs[0]))
+            neighbors = [neighbor.territory_id for neighbor in neighbors]
+            if xs[1] in neighbors:
+                return self.is_valid_path(xs[1:])
+            else:
+                return False
+        return go(path)
 
     
     def is_valid_attack_path(self, path):
@@ -130,6 +146,12 @@ class Board(object):
         Returns:
             bool: True if the path is an attack path
         '''
+        if len(path) < 2:
+            return False
+        if not self.is_valid_path(path):
+            return False
+        attacker = self.owner(path[0])
+        return all(self.owner(t) != attacker for t in path[1:])
 
 
     def cost_of_attack_path(self, path):
@@ -143,6 +165,7 @@ class Board(object):
         Returns:
             bool: the number of enemy armies in the path
         '''
+        return sum(self.armies(t) for t in path[1:])
 
 
     def shortest_path(self, source, target):
@@ -161,6 +184,22 @@ class Board(object):
         Returns:
             [int]: a valid path between source and target that has minimum length; this path is guaranteed to exist
         '''
+        parent = {source: None}
+        queue = deque([source])
+        while queue:
+            current = queue.popleft()
+            if current == target:
+                break
+            for n in self.neighbors(current):
+                if n.territory_id not in parent:
+                    parent[n.territory_id] = current
+                    queue.append(n.territory_id)
+        path = []
+        node = target
+        while node is not None:
+            path.append(node)
+            node = parent[node]
+        return path[::-1]
 
 
     def can_fortify(self, source, target):
@@ -176,6 +215,21 @@ class Board(object):
         Returns:
             bool: True if reinforcing the target from the source territory is a valid move
         '''
+        player = self.owner(source)
+        if self.owner(target) != player:
+            return False
+        seen = {source}
+        stack = [source]
+        while stack:
+            current = stack.pop()
+            if current == target:
+                return True
+            for n in self.friendly_neighbors(current):
+                if n.territory_id not in seen:
+                    seen.add(n.territory_id)
+                    stack.append(n.territory_id)
+        return False
+            
 
 
     def cheapest_attack_path(self, source, target):
@@ -191,6 +245,39 @@ class Board(object):
         Returns:
             [int]: a list of territory_ids representing the valid attack path; if no path exists, then it returns None instead
         '''
+        if source == target:
+            return None
+        player = self.owner(source)
+        if self.owner(target) == player:
+            return None
+        dist = {source: 0}
+        parent = {source: None}
+        done = set()
+        heap = [(0, source)]
+        while heap:
+            d, u = heapq.heappop(heap)
+            if u in done:
+                continue
+            done.add(u)
+            if u == target:
+                break
+            for n in self.neighbors(u):
+                v = n.territory_id
+                if n.player_id == player:
+                    continue
+                new_d = d + n.armies
+                if v not in dist or new_d < dist[v]:
+                    dist[v] = new_d
+                    parent[v] = u
+                    heapq.heappush(heap, (new_d, v))
+        if target not in done:
+            return None
+        path = []
+        node = target
+        while node is not None:
+            path.append(node)
+            node = parent[node]
+        return path[::-1]
 
 
     def can_attack(self, source, target):
@@ -202,6 +289,7 @@ class Board(object):
         Returns:
             bool: True if a valid attack path exists between source and target; else False
         '''
+        return self.cheapest_attack_path(source, target) is not None
 
 
     # ======================= #
